@@ -15,6 +15,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import tailwindConfig from "../tailwind.config.js";
+import { removeSourceMaps, writeFileAtomic } from "./publish.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const local = process.argv.includes("--local");
@@ -83,6 +84,16 @@ ${libs.map((l) => `<script src="${src(l)}"></script>`).join("\n")}
 <script>${js}</script>
 `;
 const file = path.join(outDir, local ? "momentum.local.html" : "momentum.html");
-await fs.writeFile(file, local ? `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${html}` : html);
+const page = local
+  ? `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${html}`
+  : html;
+// Atomic replace: a concurrent `vite build` or reader never sees a partial page.
+// This export is a single self-contained file (esbuild emits no maps and never
+// touches Sentry); also sweep any stale maps left in the publish directory.
+await writeFileAtomic(file, page);
+const removedMaps = await removeSourceMaps(outDir);
 const kb = (n) => `${(n / 1024).toFixed(0)} KB`;
-console.log(`${path.relative(root, file)}  ${kb(Buffer.byteLength(html))}  (css ${kb(css.length)}, js ${kb(js.length)})`);
+console.log(
+  `${path.relative(root, file)}  ${kb(Buffer.byteLength(page))}  (css ${kb(css.length)}, js ${kb(js.length)})` +
+    (removedMaps.length > 0 ? `  removed ${removedMaps.length} stale source map(s)` : ""),
+);
